@@ -82,7 +82,7 @@ function guessCurrency() {
 
 function freshDB() {
   return {
-    version: 3,
+    version: 4,
     updatedAt: '',
     settings: {
       currency: guessCurrency(), theme: 'auto', name: '', savingsGoalPct: 20, onboarded: false,
@@ -102,10 +102,19 @@ function freshDB() {
    ========================================================= */
 const arr = (x) => (Array.isArray(x) ? x : []);
 
+// Deja las notas de las cuotas como “Nombre · cuota k de n”, en orden de fecha
+function renumberCreditTxs(c, txs) {
+  txs.filter((t) => t.creditId === c.id)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.created || 0) - (b.created || 0)))
+    .forEach((t, i) => {
+      if (!t.note || /cuota \d+ de \d+/.test(t.note)) t.note = `${c.name} · cuota ${(c.paidBefore || 0) + i + 1} de ${c.n}`;
+    });
+}
+
 function normalize(d) {
   const base = freshDB();
   const out = {
-    version: 3,
+    version: 4,
     updatedAt: (d && d.updatedAt) || '',
     settings: { ...base.settings, ...(d && d.settings) },
     categories: Array.isArray(d && d.categories) ? d.categories : base.categories,
@@ -115,6 +124,15 @@ function normalize(d) {
     credits: arr(d && d.credits),
     cards: arr(d && d.cards),
   };
+  // v3 → v4: en compras con tarjeta, quitar cuotas cargadas antes del mes de la cuota 1
+  if (((d && d.version) || 1) < 4) {
+    for (const c of out.credits) {
+      if (!c.cardId || !c.firstMonth) continue;
+      const before = out.transactions.length;
+      out.transactions = out.transactions.filter((t) => !(t.creditId === c.id && t.date.slice(0, 7) < c.firstMonth));
+      if (out.transactions.length !== before) renumberCreditTxs(c, out.transactions);
+    }
+  }
   // v2 → v3: categoría para intereses y comisiones de tarjetas
   if (!out.categories.some((c) => c.id === 'c-intereses')) {
     out.categories.push({ id: 'c-intereses', emoji: '🧾', name: 'Intereses y comisiones', type: 'egreso', kind: 'fijo', budget: 0 });
@@ -1424,12 +1442,15 @@ function openCreditSheet(id, preset = {}) {
   sheetCtx = {
     kind: 'credit', id: c ? c.id : null, ckind: c ? c.kind : 'tarjeta', withInterest: c ? c.rate > 0 : false, manual: c ? !!c.cuotaManual : false,
     lender: c ? c.lender || '' : '', cardId: c ? c.cardId || '' : preset.cardId || '',
+    firstAuto: !c, // mientras el usuario no elija el mes, se ajusta según tarjeta o préstamo
   };
   drawCreditSheet(c ? { ...c, total: amountStr(c.total), cuota: amountStr(c.cuota), rate: c.rate ? fmtRate(c.rate) : '' } : {
-    name: preset.name || '', lender: '', total: preset.total || '', n: '', rate: '', cuota: '', firstMonth: ui.month,
+    name: preset.name || '', lender: '', total: preset.total || '', n: '', rate: '', cuota: '', firstMonth: defaultFirstMonth('tarjeta'),
     day: Math.min(new Date().getDate(), 28), paidBefore: 0, categoryId: preset.categoryId || (defCat ? defCat.id : ''), note: '',
   });
 }
+// Con tarjeta, la cuota 1 normalmente se cobra el mes siguiente a la compra
+const defaultFirstMonth = (kind) => (kind === 'tarjeta' ? addMonths(ui.month, 1) : ui.month);
 function readCreditForm() {
   return {
     name: val('crName'), lender: document.getElementById('crLender') ? val('crLender') : (sheetCtx && sheetCtx.lender) || '',
@@ -1472,9 +1493,10 @@ function drawCreditSheet(v) {
       <input id="crCuota" class="input num" inputmode="decimal" value="${esc(v.cuota)}" placeholder="Se calcula solo">
       <div class="note" id="crSummary" style="margin-top:2px"></div></div>
     <div class="field-row">
-      <div class="field"><label for="crFirst">Primera cuota</label><input id="crFirst" class="input" type="month" value="${esc(v.firstMonth)}"></div>
+      <div class="field"><label for="crFirst">Mes de la cuota 1</label><input id="crFirst" class="input" type="month" value="${esc(v.firstMonth)}"></div>
       <div class="field"><label for="crDay">Día de pago</label><input id="crDay" class="input" type="number" inputmode="numeric" min="1" max="31" value="${esc(v.day)}"></div>
     </div>
+    <div class="note" id="crSched" style="margin:-8px 0 14px"></div>
     <div class="field"><label for="crPaid">Cuotas que ya pagaste antes de anotarla aquí</label>
       <input id="crPaid" class="input num" type="number" inputmode="numeric" min="0" value="${esc(v.paidBefore || 0)}"></div>
     <div class="field"><label for="crCat">Categoría del gasto</label><select id="crCat" class="select">
@@ -1505,6 +1527,17 @@ function recalcCredit(srcId) {
   if (!sheetCtx.manual) {
     const c = cuotaCalc(total, n, rate);
     cuotaEl.value = c ? String(c) : '';
+  }
+  if (srcId === 'crFirst') sheetCtx.firstAuto = false;
+  const sched = $('#crSched');
+  const first = val('crFirst');
+  if (sched) {
+    if (!/^\d{4}-\d{2}$/.test(first)) sched.textContent = 'Elige el mes en que te cobran la cuota 1.';
+    else {
+      const isCard = sheetCtx.ckind === 'tarjeta';
+      const where = isCard && val('crCard') && val('crCard') !== '__new' ? 'se carga a la tarjeta' : 'se paga';
+      sched.innerHTML = `La cuota 1 ${where} en <b>${esc(monthLabel(first))}</b>${n > 1 ? ` y la última (${n}) en <b>${esc(monthLabel(addMonths(first, n - 1)))}</b>` : ''}.${isCard ? ' Si compraste este mes, normalmente es el mes siguiente.' : ''}`;
+    }
   }
   const cuota = parseAmount(cuotaEl.value);
   const sum = $('#crSummary');
@@ -1537,14 +1570,29 @@ function saveCredit() {
     categoryId: v.categoryId, note: v.note.trim(),
   };
   let cr;
-  if (d.id) { cr = db.credits.find((c) => c.id === d.id); Object.assign(cr, data); }
-  else { cr = { id: uid(), created: Date.now(), ...data }; db.credits.push(cr); }
+  let removed = 0;
+  if (d.id) {
+    cr = db.credits.find((c) => c.id === d.id);
+    const oldFirst = cr.firstMonth;
+    Object.assign(cr, data);
+    if (cr.firstMonth > oldFirst) {
+      // La cuota 1 se movió a un mes posterior: quitar las cuotas registradas antes de ese mes
+      const before = db.transactions.length;
+      db.transactions = db.transactions.filter((t) => !(t.creditId === cr.id && t.date.slice(0, 7) < cr.firstMonth));
+      removed = before - db.transactions.length;
+      delete cr.skip;
+    }
+    renumberCreditTxs(cr, db.transactions);
+  } else { cr = { id: uid(), created: Date.now(), ...data }; db.credits.push(cr); }
   if (!cr.cardId) delete cr.cardId;
   save(); closeSheet(); autoChargeCards(); render();
-  toast(d.id ? 'Compra actualizada' : `Guardada: ${n} cuotas de ${money(cuota)}`);
+  const firstTxt = `cuota 1 en ${monthLabel(cr.firstMonth)}`;
+  toast(d.id ? `Compra actualizada${removed ? ` · se quitó ${removed === 1 ? 'la cuota cargada' : `${removed} cuotas cargadas`} antes de ${monthLabel(cr.firstMonth)}` : ''}`
+    : `Guardada: ${n} cuotas de ${money(cuota)} · ${firstTxt}`);
 }
 function payCredit(c, key) {
   if (creditLeft(c) <= 0) { toast('Esta compra ya está pagada'); return; }
+  if (key < c.firstMonth) { toast(`La cuota 1 es en ${monthLabel(c.firstMonth)}`); return; }
   const k = creditPaid(c) + 1;
   const t = {
     id: uid(), created: Date.now(), type: 'egreso', kind: 'fijo', categoryId: c.categoryId, amount: c.cuota,
@@ -2528,7 +2576,12 @@ const actions = {
   // Compras en cuotas
   'new-credit': () => openCreditSheet(null),
   'edit-credit': (el) => openCreditSheet(el.dataset.id),
-  'cr-kind': (el) => { const v = readCreditForm(); sheetCtx.ckind = el.dataset.v; drawCreditSheet(v); },
+  'cr-kind': (el) => {
+    const v = readCreditForm();
+    sheetCtx.ckind = el.dataset.v;
+    if (sheetCtx.firstAuto) v.firstMonth = defaultFirstMonth(sheetCtx.ckind);
+    drawCreditSheet(v);
+  },
   'cr-int': (el) => { const v = readCreditForm(); sheetCtx.withInterest = el.dataset.v === '1'; if (!sheetCtx.withInterest) v.rate = ''; drawCreditSheet(v); },
   'cr-auto': () => { sheetCtx.manual = false; recalcCredit(); },
   'save-credit': () => saveCredit(),
@@ -2692,6 +2745,7 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('change', async (e) => {
+  if (e.target.id === 'crFirst') { recalcCredit('crFirst'); return; }
   if (e.target.id === 'crCard') {
     if (e.target.value === '__new') {
       const v = readCreditForm();
