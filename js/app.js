@@ -721,7 +721,7 @@ function creditBlock(c, key) {
   let action = '';
   if (key < c.firstMonth) action = `<span class="small muted">Primera cuota en ${esc(monthLabel(c.firstMonth))}</span>`;
   else if (txIn || left > 0) {
-    const label = c.cardId ? (txIn ? `✓ Cargada a ${cardName(c.cardId)}` : `Cargar cuota ${paid + 1}`) : txIn ? '✓ Pagada este mes' : `Pagar cuota ${paid + 1}`;
+    const label = txIn ? '✓ Pagada este mes' : `Pagar cuota ${paid + 1}`;
     action = `<button class="check ${txIn ? 'on' : ''}" data-action="toggle-credit" data-id="${esc(c.id)}">${esc(label)}</button>`;
   }
   return `<div class="credit">
@@ -818,8 +818,8 @@ function fixedRow({ f, tx }) {
   const isIn = f.type === 'ingreso';
   const isSav = f.type === 'ahorro';
   const onCard = f.type === 'egreso' && f.cardId;
-  const doneLabel = isSav ? '✓ Ahorrado' : isIn ? '✓ Recibido' : onCard ? '✓ Cargado' : '✓ Pagado';
-  const todoLabel = isSav ? 'Ahorrar' : isIn ? 'Recibir' : onCard ? 'Cargar' : 'Pagar';
+  const doneLabel = isSav ? '✓ Ahorrado' : isIn ? '✓ Recibido' : '✓ Pagado';
+  const todoLabel = isSav ? 'Ahorrar' : isIn ? 'Recibir' : 'Pagar';
   const g = isSav ? goalById(f.goalId) : null;
   return `<div class="item">
     <button class="emoji" data-action="edit-fixed" data-id="${esc(f.id)}" aria-label="Editar ${esc(f.name)}">${esc(fixedEmoji(f))}</button>
@@ -1535,8 +1535,7 @@ function recalcCredit(srcId) {
     if (!/^\d{4}-\d{2}$/.test(first)) sched.textContent = 'Elige el mes en que te cobran la cuota 1.';
     else {
       const isCard = sheetCtx.ckind === 'tarjeta';
-      const where = isCard && val('crCard') && val('crCard') !== '__new' ? 'se carga a la tarjeta' : 'se paga';
-      sched.innerHTML = `La cuota 1 ${where} en <b>${esc(monthLabel(first))}</b>${n > 1 ? ` y la última (${n}) en <b>${esc(monthLabel(addMonths(first, n - 1)))}</b>` : ''}.${isCard ? ' Si compraste este mes, normalmente es el mes siguiente.' : ''}`;
+      sched.innerHTML = `La cuota 1 se paga en <b>${esc(monthLabel(first))}</b>${n > 1 ? ` y la última (${n}) en <b>${esc(monthLabel(addMonths(first, n - 1)))}</b>` : ''}.${isCard ? ' Si compraste este mes, normalmente es el mes siguiente.' : ''}`;
     }
   }
   const cuota = parseAmount(cuotaEl.value);
@@ -1603,7 +1602,7 @@ function payCredit(c, key) {
   if (c.skip === key) delete c.skip;
   db.transactions.push(t);
   save(); render();
-  toast(k === c.n ? `🎉 ¡Terminaste de pagar ${c.name}!` : c.cardId ? `✓ Cuota ${k} de ${c.n} cargada a ${cardName(c.cardId)}` : `✓ Cuota ${k} de ${c.n} pagada`);
+  toast(k === c.n ? `🎉 ¡Terminaste de pagar ${c.name}!` : `✓ Cuota ${k} de ${c.n} pagada${c.cardId ? ` con ${cardName(c.cardId)}` : ''}`);
 }
 
 /* ---------- Tarjetas de crédito ---------- */
