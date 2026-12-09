@@ -1,5 +1,5 @@
 /* Service worker: permite usar la app sin conexión */
-const CACHE = 'misfinanzas-v6';
+const CACHE = 'misfinanzas-v7';
 const ASSETS = [
   './',
   './index.html',
